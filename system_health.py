@@ -153,7 +153,7 @@ def build_monitor(detection, recovery, health, power, now=None):
     unresolved = []
     for fault in active:
         matching = [row for row in incidents if row.get('active') and row.get('classification') == fault.get('classification')
-                    and row.get('target') == fault.get('target') and row.get('status') == 'RECOVERED'
+                    and row.get('target') == fault.get('target') and row.get('status') in ('RECOVERED', 'FALLBACK_RECOVERED')
                     and row.get('verified') is True]
         if fault.get('classification') == 'link_failure' and matching and verified_fresh:
             mitigated.append(fault.get('classification'))
