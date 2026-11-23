@@ -5,6 +5,7 @@ import json
 import fcntl
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -193,6 +194,64 @@ def execute_network_recovery(action, incident_id=None):
     raise RuntimeError("No guarded route; legacy mutation is forbidden")
 
 
+# Last-resort fault-specific fallback. These are the existing topology fault
+# controls' DISABLE actions; only the classification's own target is touched.
+# Python 3.9 compatibility: use a dispatch map rather than match/case.
+FALLBACK_ACTIONS = {
+    "config_failure": ("/api/config", "/api/config/status", lambda d: d.get("state") == "ok"),
+    "switch_config_failure": ("/api/switch", "/api/switch/status", lambda d: d.get("state") == "ok"),
+    "link_failure": ("/api/link", "/api/link/status", lambda d: d.get("state") == "up"),
+    "path_failure": ("/api/path", "/api/path/status", lambda d: d.get("state") == "ok"),
+    "service_stopped": ("/api/service", "/api/service/status", lambda d: d.get("running") is True),
+    "process_failure": ("/api/process", "/api/process/status", lambda d: d.get("running") is True),
+    "controller_disconnection": ("/api/controller", "/api/controller/status", lambda d: d.get("state") == "ok"),
+}
+
+
+def execute_fault_fallback(classification, incident_id):
+    """Disable only the classified injected fault, then independently verify it.
+
+    Called only after an explicit FAILED result (not a timeout/ambiguous result),
+    while the caller still holds the durable incident claim and power permit.
+    """
+    if not automatic_recovery_enabled():
+        raise RuntimeError("Automatic recovery is disabled; fallback refused")
+    policy = FALLBACK_ACTIONS.get(classification)
+    if policy is None:
+        return {"verified": False, "failure_reason": "No fault-specific fallback is defined"}
+    fault_endpoint, status_endpoint, predicate = policy
+    code, disabled = request_json(MININET_API + fault_endpoint, method="POST",
+                                  payload={"action": "disable"}, timeout=30)
+    if code != 200 or disabled.get("ok") is not True:
+        return {"verified": False, "failure_reason": "Fault-specific disable command failed",
+                "fallback_response": disabled, "fallback_http_status": code}
+    status_code, component = request_json(MININET_API + status_endpoint, timeout=10)
+    component_ok = status_code == 200 and component.get("ok") is True and predicate(component)
+    # Independent whole-network health is required before calling fallback recovered.
+    health_code, health = 0, {}
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        health_code, health = request_json(MININET_API + "/api/recovery/health", timeout=10)
+        if (health_code == 200 and health.get("fresh") is True
+                and health.get("verified") is True and health.get("state") == "HEALTHY"
+                and isinstance(health.get("checks"), dict)
+                and all(value is True for value in health["checks"].values())):
+            break
+        time.sleep(2)
+    healthy = (health_code == 200 and health.get("fresh") is True
+               and health.get("verified") is True and health.get("state") == "HEALTHY"
+               and isinstance(health.get("checks"), dict)
+               and all(value is True for value in health["checks"].values()))
+    verified = component_ok and healthy
+    return {"ok": verified, "verified": verified,
+            "recovery_status": "FALLBACK_RECOVERED" if verified else "FAILED",
+            "fallback_action": "disable_classified_fault", "classification": classification,
+            "incident_id": incident_id, "failure_reason": None if verified else
+            "Fallback executed but component or independent whole-network health verification failed",
+            "verification": {"component": component, "component_http_status": status_code,
+                             "independent_health": health, "health_http_status": health_code}}
+
+
 def execute_plan(plan):
     if not automatic_recovery_enabled():
         raise RuntimeError("Automatic recovery is disabled")
@@ -209,7 +268,7 @@ def automatic_recovery_enabled():
     return power_control.is_enabled(STATUS_FILE.with_name("recovery_power.json"))
 
 
-def execute_recoveries(incidents, observation_complete=True):
+def execute_recoveries(incidents, observation_complete=True, allowed_classifications=None):
     """Record regardless of gate, claim durably, and never turn an ACK into success.
 
     ACTIVE_ATTEMPTS is compatibility-only. SQLite controls deduplication across restarts.
@@ -236,6 +295,9 @@ def execute_recoveries(incidents, observation_complete=True):
                 return []
             try:
                 for iid, incident in observed:
+                    if (allowed_classifications is not None
+                            and incident.get("classification") not in allowed_classifications):
+                        continue
                     plan = plan_recovery(incident)
                     if plan is None or not automatic_recovery_enabled():
                         continue
@@ -258,7 +320,15 @@ def execute_recoveries(incidents, observation_complete=True):
                                 raise ValueError("Recovery returned invalid verification evidence")
                             verified = result.get("verified") is True
                             state = "RECOVERED" if verified else result.get("recovery_status", "UNVERIFIED")
-                            if state not in {"RECOVERED", "FAILED", "UNVERIFIED"} or (state == "RECOVERED" and not verified):
+                            if not verified and state == "FAILED":
+                                # Do not retry after transport ambiguity. Fallback is allowed only
+                                # when the normal handler returned explicit failure evidence.
+                                fallback = execute_fault_fallback(incident.get("classification"), iid)
+                                result = dict(result, fallback=fallback)
+                                if fallback.get("verified") is True:
+                                    verified = True
+                                    state = "FALLBACK_RECOVERED"
+                            if state not in {"RECOVERED", "FALLBACK_RECOVERED", "FAILED", "UNVERIFIED"} or (state in {"RECOVERED", "FALLBACK_RECOVERED"} and not verified):
                                 state = "UNVERIFIED"
                             record = store.finish(iid, state, result=result,
                                                   reason=None if verified else result.get("failure_reason", "Real verification was not confirmed"))

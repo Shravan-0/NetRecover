@@ -221,6 +221,7 @@ if __name__ == "__main__":
         try:
             recovery_outcomes = execute_recoveries(
                 results,
+                allowed_classifications={"switch_config_failure", "service_stopped"},
                 observation_complete=bool(observe and not observe.get("fallback")
                                           and (healthy or health_unhealthy)),
             )

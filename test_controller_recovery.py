@@ -42,144 +42,108 @@ def ping(a, b):
     return dict(source=a.name, target=b.name, passed=True)
 
 
+
 class ControllerManagerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.clock = Clock()
-        self.manager = runtime.ControllerManager(self.tmp.name, clock=self.clock, sleep=self.clock.sleep)
-        self.manager._spawn = mock.Mock(return_value=types.SimpleNamespace(pid=456, poll=lambda: None))
-        self.manager._stop_known = mock.Mock()
+        self.manager = runtime.ControllerManager(
+            self.tmp.name, clock=self.clock, sleep=self.clock.sleep
+        )
+        self.systemd = mock.Mock(return_value="restarted")
+        self.manager.run = self.systemd
 
     def test_observed_launcher_and_stp_app_are_preserved(self):
-        self.assertEqual(self.manager.argv[-3:], ['--ofp-tcp-listen-port', '6633', 'ryu.app.simple_switch_stp_13'])
-        self.assertTrue(self.manager.argv[0].endswith('/.ryu39/bin/python'))
+        self.assertEqual(
+            self.manager.argv[-3:],
+            ["--ofp-tcp-listen-port", "6633", "ryu.app.simple_switch_stp_13"],
+        )
+        self.assertTrue(self.manager.argv[0].endswith("/.ryu39/bin/python"))
 
-    def test_healthy_controller_never_restarted(self):
+    def test_healthy_controller_is_not_restarted(self):
         self.manager.runtime = mock.Mock(return_value=state())
         result = self.manager.ensure_running()
-        self.manager._stop_known.assert_not_called()
-        self.manager._spawn.assert_not_called()
-        self.assertEqual(result['action'], 'healthy_controller_not_restarted')
+        self.systemd.assert_not_called()
+        self.assertEqual(result["action"], "healthy_controller_not_restarted")
 
-    def test_unknown_port_owner_is_never_killed(self):
+    def test_unknown_port_owner_refuses_systemd_restart(self):
         row = state(False)
-        row['port_listening'] = True
+        row["port_listening"] = True
         self.manager.runtime = mock.Mock(return_value=row)
-        with self.assertRaisesRegex(RuntimeError, 'occupied'):
+        with self.assertRaisesRegex(RuntimeError, "occupied"):
             self.manager.ensure_running()
-        self.manager._stop_known.assert_not_called()
-        self.manager._spawn.assert_not_called()
+        self.systemd.assert_not_called()
 
-    def test_unknown_ryu_process_refuses_automatic_restart(self):
+    def test_unknown_ryu_process_refuses_systemd_restart(self):
         row = state(False)
-        row['unknown_ryu_processes'] = [{'pid': 1}]
+        row["unknown_ryu_processes"] = [{"pid": 123}]
         self.manager.runtime = mock.Mock(return_value=row)
-        with self.assertRaisesRegex(RuntimeError, 'Ambiguous'):
+        with self.assertRaisesRegex(RuntimeError, "Ambiguous"):
             self.manager.ensure_running()
-        self.manager._spawn.assert_not_called()
+        self.systemd.assert_not_called()
 
-    def test_stopped_controller_starts_once_and_requires_owned_listener(self):
+    def test_stopped_controller_requests_fixed_systemd_restart(self):
         self.manager.runtime = mock.Mock(side_effect=[state(False), state(False), state()])
         result = self.manager.ensure_running()
-        self.manager._spawn.assert_called_once()
-        self.assertEqual(result['started_pid'], 456)
-        self.assertTrue(result['after']['port_owned_by_expected_ryu'])
+        self.systemd.assert_called_once_with(
+            ["/usr/bin/systemctl", "restart", "netrecover-ryu.service"], timeout=35
+        )
+        self.assertEqual(result["action"], "systemd_restarted_ryu")
+        self.assertTrue(result["after"]["port_owned_by_expected_ryu"])
 
-    def test_port_race_before_spawn_refuses_duplicate_start(self):
-        occupied = state(False)
-        occupied['port_listening'] = True
-        self.manager.runtime = mock.Mock(side_effect=[state(False), occupied])
-        with self.assertRaisesRegex(RuntimeError, 'duplicate launch'):
-            self.manager.ensure_running()
-        self.manager._spawn.assert_not_called()
-
-    def test_exited_child_is_not_success(self):
-        self.manager.runtime = mock.Mock(return_value=state(False))
-        self.manager._spawn.return_value = types.SimpleNamespace(pid=456, poll=lambda: 1)
-        with self.assertRaisesRegex(RuntimeError, 'exited'):
-            self.manager.ensure_running()
-
-    def test_hung_startup_is_not_success(self):
-        self.manager.runtime = mock.Mock(return_value=state(False))
-        with self.assertRaisesRegex(RuntimeError, 'did not produce'):
-            self.manager.ensure_running()
-
-    def test_starting_controller_that_becomes_healthy_is_not_signalled(self):
+    def test_starting_controller_that_becomes_healthy_is_not_restarted(self):
         starting = state(False)
-        starting['expected_processes'] = [{'pid': 456}]
+        starting["expected_processes"] = [{"pid": 456}]
         self.manager.runtime = mock.Mock(side_effect=[starting, state()])
         result = self.manager.ensure_running()
-        self.manager._stop_known.assert_not_called()
-        self.manager._spawn.assert_not_called()
-        self.assertIn('not_restarted', result['action'])
+        self.systemd.assert_not_called()
+        self.assertIn("not_restarted", result["action"])
 
-    def test_signal_guard_rechecks_identity_and_health(self):
-        # Exercise the real stop guard while replacing every OS-affecting operation.
-        manager = runtime.ControllerManager(self.tmp.name)
-        row = dict(pid=456, identity={'pid': 456, 'start': '100', 'boot': 'boot'})
-        manager.process_rows = mock.Mock(return_value=([row], []))
-        manager.runtime = mock.Mock(return_value=state())
-        with mock.patch.object(runtime.os, 'kill') as kill:
-            with self.assertRaisesRegex(RuntimeError, 'became healthy'):
-                manager._stop_known(row)
-        kill.assert_not_called()
+    def test_port_ownership_change_during_startup_refuses_restart(self):
+        starting = state(False)
+        starting["expected_processes"] = [{"pid": 456}]
+        occupied = state(False)
+        occupied["port_listening"] = True
+        self.manager.runtime = mock.Mock(side_effect=[starting, occupied])
+        with self.assertRaisesRegex(RuntimeError, "ownership changed"):
+            self.manager.ensure_running()
+        self.systemd.assert_not_called()
 
-    def test_reused_pid_is_not_signalled(self):
-        manager = runtime.ControllerManager(self.tmp.name)
-        old = dict(pid=456, identity={'pid': 456, 'start': '100', 'boot': 'boot'})
-        new = dict(pid=456, identity={'pid': 456, 'start': '200', 'boot': 'boot'})
-        manager.process_rows = mock.Mock(return_value=([new], []))
-        with mock.patch.object(runtime.os, 'kill') as kill:
-            manager._stop_known(old)
-        kill.assert_not_called()
+    def test_systemd_command_failure_is_not_reported_as_recovery(self):
+        self.manager.runtime = mock.Mock(return_value=state(False))
+        self.systemd.side_effect = RuntimeError("systemctl failed")
+        with self.assertRaisesRegex(RuntimeError, "systemctl failed"):
+            self.manager.ensure_running()
 
+    def test_systemd_restart_must_produce_verified_listener(self):
+        self.manager.runtime = mock.Mock(return_value=state(False))
+        with self.assertRaisesRegex(RuntimeError, "did not produce"):
+            self.manager.ensure_running()
+        self.systemd.assert_called_once()
 
-    def test_launch_drops_privileges_and_uses_only_observed_launcher(self):
-        manager = runtime.ControllerManager(self.tmp.name)
-        manager.uid = 1000
-        for item in manager.argv[:2]:
-            path = Path(item)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text('unit-test fixture; never executed')
-            path.chmod(0o755)
-        account = types.SimpleNamespace(pw_gid=1000, pw_dir='/home/sk', pw_name='sk')
-        with mock.patch.object(runtime.os, 'geteuid', return_value=0), \
-             mock.patch.object(runtime.os, 'getgrouplist', return_value=[1000]), \
-             mock.patch.object(runtime.os, 'fchown'), \
-             mock.patch.object(runtime.pwd, 'getpwuid', return_value=account), \
-             mock.patch.object(runtime.subprocess, 'Popen') as spawn:
-            manager._spawn()
-        self.assertEqual(spawn.call_args.args[0], manager.argv)
-        self.assertEqual(spawn.call_args.kwargs['user'], 1000)
-        self.assertEqual(spawn.call_args.kwargs['group'], 1000)
-        self.assertTrue(spawn.call_args.kwargs['start_new_session'])
-        self.assertNotIn('shell', spawn.call_args.kwargs)
-        self.assertNotIn('X-Recovery-Token', spawn.call_args.kwargs['env'])
-
-    def test_no_sigkill_if_owned_controller_will_not_stop(self):
-        manager = runtime.ControllerManager(self.tmp.name, clock=self.clock, sleep=self.clock.sleep)
-        row = dict(pid=456, identity={'pid': 456, 'start': '100', 'boot': 'boot'})
-        manager.process_rows = mock.Mock(return_value=([row], []))
-        manager.runtime = mock.Mock(return_value=state(False))
-        with mock.patch.object(runtime.os, 'kill') as kill, \
-             mock.patch.object(runtime, 'owner_alive', return_value=True):
-            with self.assertRaisesRegex(RuntimeError, 'no SIGKILL'):
-                manager._stop_known(row)
-        kill.assert_called_once_with(456, runtime.signal.SIGTERM)
+    def test_multiple_expected_processes_refuse_restart(self):
+        row = state(False)
+        row["expected_processes"] = [{"pid": 10}, {"pid": 11}]
+        self.manager.runtime = mock.Mock(return_value=row)
+        with self.assertRaisesRegex(RuntimeError, "Ambiguous"):
+            self.manager.ensure_running()
+        self.systemd.assert_not_called()
 
     def test_listener_ownership_is_verified_using_socket_inodes(self):
         manager = runtime.ControllerManager(self.tmp.name)
-        process = dict(pid=123, sockets=['777'])
+        process = dict(pid=123, sockets=["777"])
         manager.process_rows = mock.Mock(return_value=([process], []))
-        header = 'header\n'
-        tcp = header + '0: 00000000:19E9 00000000:0000 0A 0:0 00:0 0 1000 0 777 1\n'
+        header = "header\n"
+        tcp = header + "0: 00000000:19E9 00000000:0000 0A 0:0 00:0 0 1000 0 777 1\n"
+
         def read(path, *args, **kwargs):
-            return tcp if path.name == 'tcp' else header
-        with mock.patch.object(Path, 'read_text', autospec=True, side_effect=read):
-            self.assertTrue(manager.runtime()['port_owned_by_expected_ryu'])
-            process['sockets'] = ['999']
-            self.assertFalse(manager.runtime()['port_owned_by_expected_ryu'])
+            return tcp if path.name == "tcp" else header
+
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=read):
+            self.assertTrue(manager.runtime()["port_owned_by_expected_ryu"])
+            process["sockets"] = ["999"]
+            self.assertFalse(manager.runtime()["port_owned_by_expected_ryu"])
 
 
 class ControllerVerificationTests(unittest.TestCase):

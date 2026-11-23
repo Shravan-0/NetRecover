@@ -1,0 +1,22 @@
+[Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=5
+Description=NetRecover Health Watchdog
+After=network-online.target netrecover-dashboard.service netrecover-detector.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sk
+Group=sk
+WorkingDirectory=/home/sk/Desktop/faultrecovery
+ExecStart=/home/sk/Desktop/faultrecovery/.ryu39/bin/python -u watchdog.py --interval 5
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGINT
+Environment=PYTHONUNBUFFERED=1
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

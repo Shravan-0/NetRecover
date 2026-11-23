@@ -1,0 +1,21 @@
+[Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=5
+Description=NetRecover Dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=sk
+Group=sk
+WorkingDirectory=/home/sk/Desktop/faultrecovery
+ExecStart=/home/sk/Desktop/ACN_Local_Archive_20261119_154308/.dashboard-venv/bin/python -u dashboard.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGINT
+Environment=PYTHONUNBUFFERED=1
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

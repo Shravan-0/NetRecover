@@ -451,12 +451,19 @@ def apply_path_fault(action):
 
 
 def observed_link_state(node_a, node_b, snapshot=None):
-    """Effective link state: real OVS attachment plus actual interface availability."""
+    """Read link state without waiting behind an active network operation."""
+
+    if not NETWORK_LOCK.acquire(blocking=False):
+        raise RuntimeError(
+            "Network operation/verification in progress; observation unavailable"
+        )
+
     try:
-        with NETWORK_LOCK:
-            return edge_state(network, node_a, node_b, snapshot)
+        return edge_state(network, node_a, node_b, snapshot)
     except Exception:
         return "unknown"
+    finally:
+        NETWORK_LOCK.release()
 
 
 @observed_network
@@ -807,6 +814,53 @@ class ControlHandler(BaseHTTPRequestHandler):
         info("*** Control API: " + (fmt % args) + "\n")
 
 
+
+def stop_topology_background_processes():
+    """Gracefully stop only the known h2 service and h3 worker in their namespaces."""
+    if network is None:
+        return
+
+    targets = (
+        ("h2 health service", service_process_pids),
+        ("h3 fault worker", lambda: worker_pids(network)),
+    )
+
+    for label, discover in targets:
+        try:
+            pids = discover()
+            for pid in pids:
+                # Re-discover immediately before signaling to avoid stale PID use.
+                if pid not in discover():
+                    continue
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    info(f"*** Sent SIGTERM to {label} PID {pid}\\n")
+                except ProcessLookupError:
+                    pass
+
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if not discover():
+                    break
+                time.sleep(0.1)
+
+            remaining = discover()
+            if remaining:
+                info(f"*** Warning: {label} still present after graceful shutdown: {remaining}\\n")
+            else:
+                info(f"*** {label} stopped cleanly\\n")
+
+        except Exception as exc:
+            info(f"*** Warning: could not fully stop {label}: {exc}\\n")
+
+    # Remove the worker pidfile only after confirming the worker is gone.
+    try:
+        if not worker_pids(network):
+            Path(PROCESS_PID_FILE).unlink(missing_ok=True)
+    except Exception as exc:
+        info(f"*** Warning: could not clean worker pidfile: {exc}\\n")
+
+
 def main():
     global network
 
@@ -876,9 +930,27 @@ def main():
             threading.Event().wait()
     finally:
         HEALTH_STOPPED.set()
-        server.shutdown()
-        server.server_close()
-        network.stop()
+
+        # Stop the API server only if serve_forever was actually started.
+        try:
+            if server_thread.is_alive():
+                server.shutdown()
+            server.server_close()
+        except Exception as exc:
+            info(f"*** Warning: API server cleanup issue: {exc}\\n")
+
+        # Stop namespace processes before Mininet destroys the namespaces.
+        try:
+            stop_topology_background_processes()
+        except Exception as exc:
+            info(f"*** Warning: background process cleanup issue: {exc}\\n")
+
+        # Always attempt Mininet shutdown, even if an earlier cleanup step failed.
+        try:
+            if network is not None:
+                network.stop()
+        except Exception as exc:
+            info(f"*** Warning: Mininet shutdown issue: {exc}\\n")
 
 
 if __name__ == "__main__":

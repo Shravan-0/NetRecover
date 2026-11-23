@@ -33,15 +33,14 @@ def connectivity(hosts, ping, timeout=90, clock=time.monotonic, sleep=time.sleep
     sweeps = []
     while True:
         checks = []
+        # Always finish a complete sweep once it starts. The deadline controls
+        # whether another convergence sweep may begin; it must never truncate
+        # the current sweep into a misleading partial result (e.g. 20/33).
         for source in hosts:
             for target in hosts:
                 if source is target:
                     continue
-                if timeout > 0 and clock() >= deadline:
-                    break
                 checks.append(ping(source, target))
-            if timeout > 0 and clock() >= deadline:
-                break
         passed = sum(row.get('passed') is True for row in checks)
         sweeps.append(dict(passed=passed, total=len(checks)))
         verified = passed == len(checks) == 56

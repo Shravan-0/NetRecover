@@ -51,6 +51,7 @@ IMPLEMENTED_FAULTS = ("link", "config", "switch", "service", "process", "control
 DETECTION_MAX_AGE = 15
 
 POWER_FILE = BASE_DIR / "logs/recovery_power.json"
+WATCHDOG_STATE_FILE = BASE_DIR / "logs/watchdog_state.json"
 POWER_NONCE = secrets.token_hex(32)
 
 app = Flask(__name__)
@@ -234,6 +235,73 @@ body[data-theme="dark"] .metric-sub{color:#b4c2d8}
 .power-panel{margin-bottom:20px;border:2px solid #8aa6c7}.power-row{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}.main-power{font-size:21px;font-weight:800;letter-spacing:.5px;padding:20px 30px;min-width:265px;border-radius:13px;background:#334155;color:white;border:2px solid #64748b;cursor:pointer}.main-power.on{background:#087c51;border-color:#059669}.main-power.stopping{background:#975a08}.main-power:disabled{cursor:wait;opacity:.7}.power-detail{max-width:650px;font-size:16px;line-height:1.6}.power-error{color:#c43e4b;white-space:pre-wrap}.power-note{font-size:16px;color:var(--muted);margin-top:12px}.progress-steps{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 /* ACN_READABLE_UI_V2: readable defaults; preserve one primary power control. */
 body{font-size:18px;line-height:1.55}button,input,select,textarea{font:inherit}button{font-size:18px;min-height:48px;padding:12px 18px}small,.small,.footnote,.kicker,.power-note,.metric-sub,.metric-label,.badge,.tag,.step-no,.topology-note,.sidebar-foot{font-size:16px;line-height:1.5}.nav-item{font-size:18px}.hero-title{font-size:28px}.hero-detail,.power-detail,.step-state,.step-name{font-size:18px;line-height:1.5}.metric-value{font-size:30px}.panel-head h2,.detected-box h3{font-size:21px}.main-power{font-size:24px;min-width:320px;min-height:80px;padding:22px 28px}.advanced-controls{border:1px solid var(--line);border-radius:12px;margin:18px 0;padding:14px}.advanced-controls>summary{font-size:18px;font-weight:700;cursor:pointer;padding:8px}.advanced-controls .panel{margin-top:14px}p:empty,.footnote:empty{display:none}.power-row>div{flex:1;min-width:250px}.step-state{overflow-wrap:anywhere}svg text{font-size:18px}th,td{font-size:16px;padding:14px 12px}@media(max-width:760px){.fault-list,.recovery-grid,.progress-steps{grid-template-columns:1fr}.main-power{width:100%;min-width:0}.power-row{gap:14px}.hero-title{font-size:24px}.topbar h1{font-size:24px}}
+
+/* ACN_MONITOR_TABLE_V1 : professional table-based monitor (dashboard page only) */
+.mon-banner{display:flex;align-items:center;gap:16px;padding:16px 20px;border:1px solid var(--line);border-radius:12px;background:#f7faff;margin-bottom:16px}
+.mon-banner .hero-title{font-size:22px;font-weight:800;letter-spacing:-.3px;line-height:1.25}
+.mon-banner .hero-detail{font-size:15px;margin-top:2px}
+.mon-banner .badge{font-size:14px;letter-spacing:.6px;padding:7px 14px}
+.mon-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.mon-kpis .metric{padding:14px 16px;border-radius:12px}
+.mon-kpis .metric-label{font-size:13px;text-transform:uppercase;letter-spacing:.7px;font-weight:700}
+.mon-kpis .metric-value{font-size:24px;margin-top:6px;line-height:1.2}
+.mon-kpis .metric-sub{font-size:13px;margin-top:4px;line-height:1.4}
+.mon-section{margin-top:18px}
+.mon-section .panel-head{padding:16px 20px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mon-section .panel-head h2{font-size:18px}
+.mon-section .panel-body{padding:0}
+.mon-meta{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.mon-meta b,.mon-meta b.metric-value{color:var(--text);font-weight:700;font-size:13px!important;margin:0;display:inline}
+.mon-meta b.healthy{color:#168657}.mon-meta b.neutral{color:var(--muted)}
+.mon-table{width:100%;min-width:0;border-collapse:collapse}
+.mon-table th{font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:#74839a;background:#f6f9fd;padding:10px 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);white-space:nowrap;font-weight:700}
+.mon-table td{font-size:14px;padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:middle}
+.mon-table tbody tr:last-child td{border-bottom:0}
+.mon-nw{white-space:nowrap}
+.mon-table tbody tr:hover td{background:#f8fbff}
+.mon-table tr.is-bad td{background:#fff7f7}
+.mon-table tr.is-bad:hover td{background:#fff1f2}
+.mon-table tr.is-wait td{background:#fffaf0}
+.mon-comp{display:flex;align-items:center;gap:11px;font-weight:700;white-space:nowrap}
+.mon-comp i{font-style:normal;width:30px;height:30px;border-radius:8px;background:#edf4ff;color:#3478d4;display:grid;place-items:center;font-size:15px;flex-shrink:0}
+.mon-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.mon-dim{color:var(--muted)}
+.mon-wrap{overflow-x:auto}
+.mon-pill{display:inline-flex;font-size:12px!important;align-items:center;gap:7px;border-radius:99px;padding:4px 11px;font-size:13px;font-weight:800;letter-spacing:.3px;white-space:nowrap}
+.mon-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.mon-pill.ok{background:#eaf8f1;color:#168657}
+.mon-pill.bad{background:#fff0f1;color:#c43e4b}
+.mon-pill.wait{background:#fff7e8;color:#a56b12}
+.mon-pill.info{background:#edf4ff;color:#326fc0}
+.mon-clip{max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mon-empty{padding:22px 20px;color:var(--muted);font-size:15px}
+.mon-flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;padding:6px 20px 20px}
+.mon-flow .step{border-radius:0;border:0;border-top:3px solid var(--line);background:transparent;padding:12px 12px 0 0}
+.mon-flow .step.done{border-top-color:#159b62}
+.mon-flow .step.active-step{border-top-color:#c78318;background:transparent}
+.mon-flow .step-no{font-size:12px;letter-spacing:.8px}
+.mon-flow .step-name{font-size:15px;margin-top:3px}
+.mon-flow .step-state{font-size:14px;margin-top:3px}
+body[data-theme="dark"] .mon-banner{background:#111d30;border-color:#30415d}
+body[data-theme="dark"] .mon-table th{background:#1b2a42;color:#b4c2d8;border-color:#30415d}
+body[data-theme="dark"] .mon-table td{border-bottom-color:#30415d}
+body[data-theme="dark"] .mon-table tbody tr:hover td{background:#1d2c45}
+body[data-theme="dark"] .mon-table tr.is-bad td{background:#2e1f2b}
+body[data-theme="dark"] .mon-table tr.is-bad:hover td{background:#38232e}
+body[data-theme="dark"] .mon-table tr.is-wait td{background:#2e2a1f}
+body[data-theme="dark"] .mon-comp i{background:#263c5e;color:#9fc3ff}
+body[data-theme="dark"] .mon-pill.ok{background:#14372d;color:#5fe0a8}
+body[data-theme="dark"] .mon-pill.bad{background:#421f2a;color:#ff8d9c}
+body[data-theme="dark"] .mon-pill.wait{background:#3a2f17;color:#ffc66d}
+body[data-theme="dark"] .mon-pill.info{background:#1d3558;color:#9fc3ff}
+body[data-theme="dark"] .mon-meta b{color:#edf3ff}
+body[data-theme="dark"] .mon-flow .step{background:transparent;border-color:#30415d}
+body[data-theme="dark"] .mon-flow .step.done{border-top-color:#42d392}
+body[data-theme="dark"] .mon-flow .step.active-step{border-top-color:#ffc66d}
+@media(max-width:1400px){.t-attempts th:nth-child(7),.t-attempts td:nth-child(7){display:none}.mon-lt{display:none}.mon-table th,.mon-table td{padding-left:8px;padding-right:8px}}
+@media(max-width:1300px){.mon-comp i{display:none}.mon-mono{font-size:12px}.mon-table td{font-size:13px}}
+@media(max-width:1100px){.mon-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.mon-flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+@media(max-width:620px){.mon-kpis{grid-template-columns:1fr}.mon-banner{flex-wrap:wrap}.mon-banner .badge{margin-left:0}}
 </style>
 </head>
 <body>
@@ -264,37 +332,46 @@ body{font-size:18px;line-height:1.55}button,input,select,textarea{font:inherit}b
      <div id="powerError" class="power-error" role="alert"></div></div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head"><h2>Recovery System Health Monitor</h2><span class="kicker">Primary monitor</span></div>
-      <div class="panel-body">
-        <div class="monitor-hero">
-          <span id="heroDot" class="big-dot"></span>
-          <div style="min-width:0"><div id="heroTitle" class="hero-title">Awaiting Independent Verification</div><div id="heroDetail" class="hero-detail">Fresh network and service checks are required before HEALTHY.</div></div>
-          <span id="heroBadge" class="badge wait">UNKNOWN</span>
-        </div>
-        <div class="recovery-grid">
-          <div class="metric"><div class="metric-label">Real service health · h2:8080</div><div class="metric-value neutral" id="realHealth">Checking…</div><div class="metric-sub">Current detector service-health snapshot</div></div>
-          <div class="metric"><div class="metric-label">Detected / classified</div><div class="metric-value" id="activeCount">0 / 7</div><div class="metric-sub" id="detectionSub">Observed evidence, not Enable-button state</div></div>
-          <div class="metric"><div class="metric-label">Latest recovery status</div><div class="metric-value neutral" id="recoveryStatus">Checking…</div><div class="metric-sub" id="recoveryDetail">Loading actual service status</div></div>
-        </div>
+    <div class="monitor-hero mon-banner">
+      <span id="heroDot" class="big-dot"></span>
+      <div style="min-width:0"><div id="heroTitle" class="hero-title">Awaiting Independent Verification</div><div id="heroDetail" class="hero-detail">Fresh network and service checks are required before HEALTHY.</div></div>
+      <span id="heroBadge" class="badge wait">UNKNOWN</span>
+    </div>
 
-        <div class="detected-box">
-          <h3>Detected Faults <span class="small" id="detectedSummary">(0 active)</span></h3>
-          <div id="detectedList" class="detected-list"><div class="empty">No observed faults. Injection alone is not treated as detection.</div></div>
-        </div>
+    <div class="mon-kpis">
+      <div class="metric"><div class="metric-label">Service health · h2:8080</div><div class="metric-value neutral" id="realHealth">Checking…</div><div class="metric-sub">Current detector service-health snapshot</div></div>
+      <div class="metric"><div class="metric-label">Detected / classified</div><div class="metric-value" id="activeCount">0 / 7</div><div class="metric-sub" id="detectionSub">Observed evidence, not Enable-button state</div></div>
+      <div class="metric"><div class="metric-label">Latest recovery</div><div class="metric-value neutral" id="recoveryStatus">Checking…</div><div class="metric-sub" id="recoveryDetail">Loading actual service status</div></div>
+      <div class="metric"><div class="metric-label">Watchdog observer</div><div class="metric-value neutral" id="watchdogState">UNKNOWN</div><div class="metric-sub" id="watchdogDetail">Waiting for observation</div></div>
+    </div>
 
-        <div class="detected-box">
-          <h3>Recovery Workflow</h3>
-          <div class="progress-steps">
-            <div class="step active-step" id="step1"><div class="step-no">STEP 01</div><div class="step-name">Fault Detection</div><div class="step-state" id="step1state">STANDBY</div></div>
-            <div class="step" id="step2"><div class="step-no">STEP 02</div><div class="step-name">Classification</div><div class="step-state" id="step2state">WAITING</div></div>
-            <div class="step" id="step3"><div class="step-no">STEP 03</div><div class="step-name">Recovery Engine</div><div class="step-state" id="step3state">NOT CONNECTED</div></div>
-            <div class="step" id="step4"><div class="step-no">STEP 04</div><div class="step-name">Verification</div><div class="step-state" id="step4state">UNKNOWN</div></div>
-            <div class="step" id="step5"><div class="step-no">OVERALL</div><div class="step-name">System Health</div><div class="step-state" id="step5state">UNKNOWN</div></div>
-          </div>
-          <p class="footnote"></p>
-        </div>
+    <section class="panel mon-section" id="watchdogCard">
+      <div class="panel-head"><h2>Component Monitor</h2>
+        <div class="mon-meta"><span>Detector: <b id="watchdogDetector">UNKNOWN</b></span><span>Mode: <b id="watchdogMode">OBSERVE ONLY</b></span><span id="detectedSummary">(0 detected)</span></div>
       </div>
+      <div class="panel-body"><div class="mon-wrap"><table class="mon-table" aria-label="Component monitor">
+        <thead><tr><th>Component</th><th>Status</th><th>Target</th><th>Detected at</th><th>Recovery action</th><th>Last recovery</th><th>Duration</th></tr></thead>
+        <tbody id="componentRows"><tr><td colspan="7" class="mon-empty">Loading component status…</td></tr></tbody>
+      </table></div></div>
+    </section>
+
+    <section class="panel mon-section">
+      <div class="panel-head"><h2>Recent Recovery Attempts</h2><span class="kicker" id="attemptsSummary">latest 8</span></div>
+      <div class="panel-body"><div class="mon-wrap"><table class="mon-table t-attempts" aria-label="Recent recovery attempts">
+        <thead><tr><th>Started</th><th>Fault</th><th>Component</th><th>Action</th><th>Result</th><th>Duration</th><th>Reason</th></tr></thead>
+        <tbody id="attemptRows"><tr><td colspan="7" class="mon-empty">Loading recovery history…</td></tr></tbody>
+      </table></div></div>
+    </section>
+
+    <section class="panel mon-section">
+      <div class="panel-head"><h2>Recovery Workflow</h2><span class="kicker">Detect → Classify → Recover → Verify</span></div>
+      <div class="panel-body"><div class="progress-steps mon-flow">
+        <div class="step active-step" id="step1"><div class="step-no">STEP 01</div><div class="step-name">Fault Detection</div><div class="step-state" id="step1state">STANDBY</div></div>
+        <div class="step" id="step2"><div class="step-no">STEP 02</div><div class="step-name">Classification</div><div class="step-state" id="step2state">WAITING</div></div>
+        <div class="step" id="step3"><div class="step-no">STEP 03</div><div class="step-name">Recovery Engine</div><div class="step-state" id="step3state">NOT CONNECTED</div></div>
+        <div class="step" id="step4"><div class="step-no">STEP 04</div><div class="step-name">Verification</div><div class="step-state" id="step4state">UNKNOWN</div></div>
+        <div class="step" id="step5"><div class="step-no">OVERALL</div><div class="step-name">System Health</div><div class="step-state" id="step5state">UNKNOWN</div></div>
+      </div></div>
     </section>
    </section>
    <section class="page" id="page-topology">
@@ -373,6 +450,96 @@ function renderFaultControls(){
    </div></article>`;
  }).join("");
 }
+
+/* ACN_MONITOR_TABLE_V1 renderers */
+let lastStatus = null;
+const COMPONENTS = [
+ {id:"config",    cls:"config_failure",           icon:"⚙", name:"Service Configuration", action:"restore_service_config"},
+ {id:"switch",    cls:"switch_config_failure",    icon:"⇄", name:"Switch Configuration",  action:"restore_switch_config"},
+ {id:"link",      cls:"link_failure",             icon:"↯", name:"Network Link",          action:"restore_link"},
+ {id:"service",   cls:"service_stopped",          icon:"♥", name:"Health Service",        action:"restart_service"},
+ {id:"process",   cls:"process_failure",          icon:"▣", name:"Monitored Process",     action:"restart_process"},
+ {id:"controller",cls:"controller_disconnection", icon:"⌘", name:"Controller Connection", action:"restore_controller"},
+ {id:"path",      cls:"path_failure",             icon:"⇢", name:"Network Path",          action:null}
+];
+const attemptClass = a => a.classification || a.fault_type || "";
+const isTerminal = a => ["success","verified","failed","error"].includes(String(a.status||"").toLowerCase());
+const isSuccess  = a => ["success","verified"].includes(String(a.status||"").toLowerCase()) && Boolean(a.verified);
+const isFailed   = a => ["failed","error"].includes(String(a.status||"").toLowerCase());
+function fmtTime(iso){
+ if(!iso)return "—";
+ const d=new Date(iso); if(isNaN(d))return esc(iso);
+ const t=d.toLocaleTimeString([], {hour12:false});
+ return d.toDateString()===new Date().toDateString()?t:d.toLocaleDateString([], {month:"short",day:"numeric"})+" "+t;
+}
+function fmtDur(a,b){
+ if(!a||!b)return "—";
+ const sec=(new Date(b)-new Date(a))/1000;
+ if(!isFinite(sec)||sec<0)return "—";
+ if(sec<1)return "<1 s";
+ if(sec<60)return sec.toFixed(1)+" s";
+ return Math.floor(sec/60)+"m "+Math.round(sec%60)+"s";
+}
+function pill(kind,text){return `<span class="mon-pill ${kind}">${esc(text)}</span>`;}
+function resultPill(a){
+ if(!a)return '<span class="mon-dim">—</span>';
+ if(isSuccess(a))return pill("ok","RECOVERED");
+ if(isFailed(a))return pill("bad","FAILED");
+ if(isTerminal(a))return pill("wait","UNVERIFIED");
+ return pill("wait",String(a.status||"PENDING").toUpperCase());
+}
+function renderTables(){
+ const rows=document.getElementById("componentRows");
+ const arows=document.getElementById("attemptRows");
+ if(!rows||!arows)return;
+ const detected=Array.isArray(detectionView.active)?detectionView.active:[];
+ const attempts=(lastStatus&&lastStatus.recovery&&Array.isArray(lastStatus.recovery.attempts))?lastStatus.recovery.attempts.filter(a=>a&&typeof a==="object"):[];
+
+ rows.innerHTML=COMPONENTS.map(c=>{
+  const det=detected.find(x=>(x.classification||x.fault_type)===c.cls);
+  const att=attempts.filter(a=>attemptClass(a)===c.cls).slice(-1)[0];
+  const injected=active.has(c.id);
+  let kind,label,rowCls="";
+  if(det){
+   const running=att&&att.incident_key===det.incident_key&&!isTerminal(att);
+   kind=running?"wait":"bad"; label=running?"RECOVERING":"FAULT DETECTED"; rowCls=running?"is-wait":"is-bad";
+  }else if(injected){kind="wait";label="INJECTED · NOT DETECTED";rowCls="is-wait";}
+  else{kind="ok";label="NORMAL";}
+  const target=det?det.target:(att?(att.affected_component||att.target):null);
+  const when=det?det.detected_at:(att?att.detected_at:null);
+  const dim=det?"":" mon-dim";
+  const act=(att&&att.recovery_action)||c.action;
+  const last=att?`${resultPill(att)} <span class="mon-dim mon-lt" style="font-size:12px;white-space:nowrap">${esc(fmtTime(att.completed_at||att.finished_at||att.started_at))}</span>`:'<span class="mon-dim">No attempts</span>';
+  return `<tr class="${rowCls}">
+   <td><div class="mon-comp"><i>${c.icon}</i>${esc(c.name)}</div></td>
+   <td>${pill(kind,label)}</td>
+   <td class="mon-mono${dim}">${esc(target||"—")}</td>
+   <td class="${dim.trim()}">${esc(fmtTime(when))}</td>
+   <td class="mon-mono${act?"":" mon-dim"}">${esc(act||"—")}</td>
+   <td>${last}</td>
+   <td class="mon-dim">${att?esc(fmtDur(att.started_at||att.detected_at,att.completed_at||att.finished_at)):"—"}</td>
+  </tr>`;
+ }).join("");
+
+ const recent=attempts.slice(-8).reverse();
+ document.getElementById("attemptsSummary").textContent=attempts.length?`latest ${recent.length} of ${attempts.length}`:"no attempts";
+ if(!recent.length){
+  arows.innerHTML='<tr><td colspan="7" class="mon-empty">No recovery attempts recorded yet.</td></tr>';
+  return;
+ }
+ arows.innerHTML=recent.map(a=>{
+  const reason=a.failure_reason||a.error||(isSuccess(a)?"Verified healthy after recovery":a.explanation||a.detail||"");
+  return `<tr>
+   <td class="mon-nw">${esc(fmtTime(a.started_at||a.detected_at))}</td>
+   <td><span class="mon-mono">${esc(attemptClass(a)||"—")}</span></td>
+   <td class="mon-mono">${esc(a.affected_component||"—")}</td>
+   <td class="mon-mono">${esc(a.recovery_action||a.action||"—")}</td>
+   <td>${resultPill(a)}</td>
+   <td class="mon-dim">${esc(fmtDur(a.started_at||a.detected_at,a.completed_at||a.finished_at))}</td>
+   <td><div class="mon-clip mon-dim" title="${esc(reason)}">${esc(reason)}</div></td>
+  </tr>`;
+ }).join("");
+}
 let detectionView = {status:"idle", engine:"unavailable", active:[], detected_count:0, classified_count:0, service_healthy:null};
 
 let powerView = null, systemView = null, powerBusy = false;
@@ -447,20 +614,7 @@ function renderMonitor(){
   document.getElementById("heroBadge").className="badge wait";
  }
  document.getElementById("detectedSummary").textContent=`(${detectedCount} detected)`;
- const list=document.getElementById("detectedList");
- if(!hasDetection){
-  list.innerHTML='<div class="empty">No observed faults. An injected scenario is listed here only after evidence is detected and classified.</div>';
- }else{
-  list.innerHTML=detected.map(item=>{
-   const label=esc(item.classification||item.fault_type||"unclassified");
-   const target=esc(item.target||"unknown");
-   const when=esc(item.detected_at||"");
-   const why=esc(item.explanation||item.detail||"");
-   const badge=item.classification && item.classification!=="unclassified"?"CLASSIFIED":"UNCLASSIFIED";
-   const badgeClass=badge==="CLASSIFIED"?"badge bad":"badge wait";
-   return `<div class="detected-row"><span class="dot"></span><div><strong>${label}</strong><small>${target} · ${when}<br>${why}</small></div><span class="${badgeClass}">${badge}</span></div>`;
-  }).join("");
- }
+ renderTables();
  document.getElementById("step1state").textContent=hasDetection?"DETECTED":"STANDBY";
  document.getElementById("step2state").textContent=classifiedCount?"CLASSIFIED":(hasDetection?"UNCLASSIFIED":"WAITING");
  document.getElementById("step1").className="step"+(hasDetection?" done":" active-step");
@@ -560,7 +714,21 @@ async function refreshRealStatus(){
  try{
   const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw new Error("API "+r.status);
   const d=await r.json();
-  powerView=d.power||null;systemView=d.system_health||null;
+  powerView=d.power||null;systemView=d.system_health||null;lastStatus=d;
+  const watchdog=d.watchdog||{};
+  const watchdogState=document.getElementById("watchdogState");
+  watchdogState.textContent=watchdog.state||"UNKNOWN";
+  watchdogState.className="metric-value "+(
+    watchdog.state==="HEALTHY"?"healthy":
+    watchdog.state==="UNHEALTHY"?"unhealthy":"neutral");
+  document.getElementById("watchdogDetail").textContent=
+    watchdog.stale?"Observation is stale":
+    "Last observation: "+(watchdog.observed_at?fmtTime(watchdog.observed_at):"Unavailable");
+  const detector=document.getElementById("watchdogDetector");
+  detector.textContent=watchdog.detector_fresh?"FRESH":"STALE / UNKNOWN";
+  detector.className="metric-value "+(watchdog.detector_fresh?"healthy":"neutral");
+  document.getElementById("watchdogMode").textContent=
+    watchdog.mode==="OBSERVE_ONLY"?"OBSERVE ONLY":"UNKNOWN";
   const health=document.getElementById("realHealth");
   health.textContent=d.service.healthy?"HEALTHY":"UNHEALTHY";
   health.className="metric-value "+(d.service.healthy?"healthy":"unhealthy");
@@ -615,6 +783,10 @@ async function refreshRealStatus(){
   powerView=null;systemView=null;renderPowerMonitor();
   const h=document.getElementById("realHealth");h.textContent="CONNECTION ERROR";h.className="metric-value unhealthy";
   document.getElementById("recoveryStatus").textContent="UNKNOWN";
+  document.getElementById("watchdogState").textContent="UNKNOWN";
+  document.getElementById("watchdogState").className="metric-value neutral";
+  document.getElementById("watchdogDetail").textContent="Dashboard API unavailable";
+  document.getElementById("watchdogDetector").textContent="UNKNOWN";
   document.getElementById("recoveryDetail").textContent="Could not read real status: "+err.message;
  }
 }
@@ -866,6 +1038,38 @@ def index():
     return render_template_string(PAGE.replace("__ACN_POWER_NONCE__", POWER_NONCE))
 
 
+
+def read_watchdog_status():
+    from datetime import datetime, timezone
+    try:
+        data = json.loads(WATCHDOG_STATE_FILE.read_text())
+        observed = datetime.fromisoformat(data["observed_at"])
+        if observed.tzinfo is None:
+            raise ValueError("Watchdog timestamp has no timezone")
+        age = (datetime.now(timezone.utc) - observed).total_seconds()
+        fresh = 0 <= age <= 15
+        detector_fresh = data.get("detector_fresh") is True
+        state = data.get("state", "UNKNOWN")
+        if not fresh or not detector_fresh or state not in {"HEALTHY", "UNHEALTHY"}:
+            state = "UNKNOWN"
+        return {
+            "state": state,
+            "mode": "OBSERVE_ONLY",
+            "observed_at": data.get("observed_at"),
+            "detector_fresh": detector_fresh,
+            "stale": not fresh,
+            "recovery_triggered": False
+        }
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return {
+            "state": "UNKNOWN",
+            "mode": "OBSERVE_ONLY",
+            "detector_fresh": False,
+            "stale": True,
+            "recovery_triggered": False
+        }
+
+
 @app.route("/api/status")
 def api_status():
     faults = read_faults()
@@ -883,6 +1087,7 @@ def api_status():
     except (OSError, ValueError, TypeError):
         history = {}
     monitor = build_monitor(detection, history, health, power)
+    watchdog = read_watchdog_status()
 
     return jsonify({
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -893,6 +1098,7 @@ def api_status():
         "automatic_recovery": {"enabled": power["enabled"], "source": "shared_power_file"},
         "power": power,
         "system_health": monitor,
+        "watchdog": watchdog,
         "independent_checks": health,
         "classification": {
             "available": detection.get("classified_count", 0) > 0
@@ -1189,6 +1395,7 @@ def ryu_status():
 
 @app.route("/api/ryu/start", methods=["POST"])
 def ryu_start():
+    return jsonify({"ok": False, "error": "Ryu lifecycle is terminal-only."}), 403
     global _ryu_process
 
     with _ryu_lock:
@@ -1273,6 +1480,7 @@ def ryu_start():
 
 @app.route("/api/ryu/stop", methods=["POST"])
 def ryu_stop():
+    return jsonify({"ok": False, "error": "Ryu lifecycle is terminal-only."}), 403
     global _ryu_process
 
     with _ryu_lock:
@@ -1357,6 +1565,7 @@ def network_status():
 
 @app.route("/api/network/clean", methods=["POST"])
 def network_clean():
+    return jsonify({"ok": False, "error": "Network lifecycle is terminal-only."}), 403
     try:
         message = run_network_helper("clean")
         return jsonify({"ok": True, "message": message})
@@ -1365,6 +1574,7 @@ def network_clean():
 
 @app.route("/api/network/restart", methods=["POST"])
 def network_restart():
+    return jsonify({"ok": False, "error": "Network lifecycle is terminal-only."}), 403
     try:
         message = run_network_helper("restart", timeout=100)
         return jsonify({"ok": True, "message": message})
@@ -1373,6 +1583,7 @@ def network_restart():
 
 @app.route("/api/network/full-restart", methods=["POST"])
 def network_full_restart():
+    return jsonify({"ok": False, "error": "Network lifecycle is terminal-only."}), 403
     global _ryu_process
     try:
         # Stop managed Ryu first so the new topology gets a clean controller.

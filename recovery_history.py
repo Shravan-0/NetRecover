@@ -12,8 +12,8 @@ import tempfile
 from datetime import datetime, timezone
 import uuid
 
-STATUSES = {"DETECTED", "CLASSIFIED", "RECOVERING", "RECOVERED", "FAILED", "UNVERIFIED"}
-LEGACY = {"RECOVERING": "running", "RECOVERED": "success", "FAILED": "failed",
+STATUSES = {"DETECTED", "CLASSIFIED", "RECOVERING", "RECOVERED", "FALLBACK_RECOVERED", "FAILED", "UNVERIFIED"}
+LEGACY = {"RECOVERING": "running", "RECOVERED": "success", "FALLBACK_RECOVERED": "fallback_recovered", "FAILED": "failed",
           "UNVERIFIED": "unverified", "DETECTED": "detected", "CLASSIFIED": "classified"}
 
 
@@ -215,14 +215,14 @@ class History:
             return rec
 
     def finish(self, iid, status, result=None, reason=None):
-        if status not in {'RECOVERED', 'FAILED', 'UNVERIFIED'}:
+        if status not in {'RECOVERED', 'FALLBACK_RECOVERED', 'FAILED', 'UNVERIFIED'}:
             raise ValueError('Invalid terminal state')
         with self.transaction() as db:
             rec = json.loads(db.execute('SELECT data FROM incidents WHERE id=?', (iid,)).fetchone()[0])
             if rec['status'] != 'RECOVERING':
                 raise RuntimeError('Attempt is not running')
             stamp = now()
-            rec.update(status=status, recovery_status=status, verified=status == 'RECOVERED',
+            rec.update(status=status, recovery_status=status, verified=status in {'RECOVERED', 'FALLBACK_RECOVERED'},
                        completed_at=stamp, finished_at=stamp, failure_reason=reason,
                        error=reason, result=result, verification=(result or {}).get('verification', result))
             self._save(db, rec)

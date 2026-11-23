@@ -179,86 +179,60 @@ class ControllerManager:
                     port_owned_by_expected_ryu=owned, healthy=bool(expected) and owned,
                     expected_uid=self.uid, expected_command=self.argv)
 
-    def _stop_known(self, row):
-        current, unknown = self.process_rows()
-        match = next((item for item in current if item['identity']['pid'] == row['identity']['pid']
-                      and item['identity']['start'] == row['identity']['start']
-                      and item['identity']['boot'] == row['identity']['boot']), None)
-        if match is None:
-            return
-        # Final socket check: a controller that became healthy must not be stopped.
-        if self.runtime()['healthy']:
-            raise RuntimeError('Controller became healthy; restart cancelled')
-        os.kill(row['pid'], signal.SIGTERM)
-        deadline = self.clock() + 5
-        while owner_alive(row['identity']) and self.clock() < deadline:
-            self.sleep(.1)
-        if owner_alive(row['identity']):
-            raise RuntimeError('Owned Ryu did not stop after SIGTERM; no SIGKILL or duplicate start')
-
-    def _spawn(self):
-        if self.uid == 0:
-            raise RuntimeError('Project owner is root; refusing to start Ryu with root privileges')
-        account = pwd.getpwuid(self.uid)
-        if os.geteuid() not in (0, self.uid):
-            raise RuntimeError('Cannot launch Ryu as the observed project owner')
-        for item in self.argv[:2]:
-            if not Path(item).is_file() or not os.access(item, os.X_OK):
-                raise RuntimeError('Observed Ryu launcher missing or not executable')
-        options = {}
-        if os.geteuid() == 0:
-            options.update(user=self.uid, group=account.pw_gid, extra_groups=os.getgrouplist(account.pw_name, account.pw_gid))
-        env = dict(HOME=account.pw_dir, USER=account.pw_name, LOGNAME=account.pw_name,
-                   PATH=str(self.base / '.ryu39/bin') + ':/usr/bin:/bin', LANG='C.UTF-8',
-                   EVENTLET_NO_GREENDNS='yes')
-        logpath = self.base / 'logs/ryu.log'
-        logpath.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(logpath), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        try:
-            if os.geteuid() == 0:
-                os.fchown(fd, self.uid, account.pw_gid)
-            proc = subprocess.Popen(self.argv, cwd=str(self.base), env=env,
-                                    stdin=subprocess.DEVNULL, stdout=fd, stderr=subprocess.STDOUT,
-                                    start_new_session=True, **options)
-        finally:
-            os.close(fd)
-        return proc
-
     def ensure_running(self):
         before = self.runtime()
-        if before['healthy']:
-            return dict(action='healthy_controller_not_restarted', before=before, after=before)
-        if before['port_listening']:
-            raise RuntimeError('Port 6633 is occupied without verified ownership by the expected Ryu; no process killed')
-        if before['unknown_ryu_processes'] or len(before['expected_processes']) > 1:
-            raise RuntimeError('Ambiguous Ryu processes; automatic restart refused')
-        # Give an already-starting controller a grace period before any signal.
-        if before['expected_processes']:
+
+        if before["healthy"]:
+            return dict(action="healthy_controller_not_restarted",
+                        before=before, after=before)
+
+        if before["port_listening"]:
+            raise RuntimeError(
+                "Port 6633 is occupied without verified ownership by the expected Ryu; "
+                "systemd restart refused"
+            )
+
+        if before["unknown_ryu_processes"] or len(before["expected_processes"]) > 1:
+            raise RuntimeError("Ambiguous Ryu processes; systemd restart refused")
+
+        # Give a controller that is already starting time to become healthy.
+        if before["expected_processes"]:
             deadline = self.clock() + 3
             while self.clock() < deadline:
                 self.sleep(.25)
                 current = self.runtime()
-                if current['healthy']:
-                    return dict(action='controller_became_healthy_not_restarted', before=before, after=current)
-                if current['port_listening']:
-                    raise RuntimeError('Port ownership changed during preflight')
-            self._stop_known(before['expected_processes'][0])
-        # Recheck after waiting/stopping. Never spawn into a now-occupied port.
+                if current["healthy"]:
+                    return dict(action="controller_became_healthy_not_restarted",
+                                before=before, after=current)
+                if current["port_listening"]:
+                    raise RuntimeError("Port ownership changed during preflight")
+
+        # Recheck immediately before requesting the fixed systemd unit.
         current = self.runtime()
-        if current['healthy']:
-            return dict(action='controller_became_healthy_not_restarted', before=before, after=current)
-        if current['port_listening'] or current['expected_processes'] or current['unknown_ryu_processes']:
-            raise RuntimeError('Controller preflight changed; duplicate launch refused')
-        proc = self._spawn()
-        deadline = self.clock() + 20
+        if current["healthy"]:
+            return dict(action="controller_became_healthy_not_restarted",
+                        before=before, after=current)
+        if (current["port_listening"] or current["unknown_ryu_processes"]
+                or len(current["expected_processes"]) > 1):
+            raise RuntimeError("Controller preflight changed; systemd restart refused")
+
+        result = self.run(
+            ["/usr/bin/systemctl", "restart", "netrecover-ryu.service"],
+            timeout=35,
+        )
+
+        deadline = self.clock() + 30
         while self.clock() < deadline:
             after = self.runtime()
-            if after['healthy']:
-                return dict(action='started_observed_ryu_as_project_owner', started_pid=proc.pid, before=before, after=after)
-            if proc.poll() is not None:
-                raise RuntimeError('Ryu exited during startup; inspect logs/ryu.log')
+            if after["healthy"]:
+                return dict(action="systemd_restarted_ryu",
+                            before=before, after=after,
+                            systemd_result=result)
             self.sleep(.25)
-        raise RuntimeError('Ryu startup did not produce an owned listener on port 6633')
+
+        raise RuntimeError(
+            "Ryu systemd restart did not produce a verified process owning port 6633"
+        )
 
 
 def controller_health(manager, connections=switch_connections):

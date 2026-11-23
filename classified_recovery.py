@@ -32,7 +32,8 @@ def restore_config(config=Path('/tmp/service.conf')):
 def recover_classified(action, network, switch_apply, path_apply, process_start,
                        switch_read, edges, workers, controller_health, service_health,
                        config=Path('/tmp/service.conf'), ping=ping_pair, probe=http_probe,
-                       timeout=30, clock=time.monotonic, sleep=time.sleep):
+                       timeout=30, connectivity_timeout=90,
+                       clock=time.monotonic, sleep=time.sleep):
     before = {}
     if action == 'restore_service_config':
         before['config'] = config.read_text().strip() if config.exists() else None
@@ -66,12 +67,15 @@ def recover_classified(action, network, switch_apply, path_apply, process_start,
         pids = workers()
         return dict(passed=len(pids) == 1, namespace_verified_pids=pids)
 
-    deadline = clock() + timeout
+    component_deadline = clock() + timeout
     after = component()
-    while not after['passed'] and clock() < deadline:
+    while not after['passed'] and clock() < component_deadline:
         sleep(.25)
         after = component()
-    traffic = connectivity(network.hosts, ping, timeout=max(.01, deadline - clock()))
+
+    # Component restoration and network convergence have independent budgets.
+    # Never shorten the full 56-pair sweep because component recovery used time.
+    traffic = connectivity(network.hosts, ping, timeout=connectivity_timeout)
     http = [probe(host, 'http://127.0.0.1:8080/health' if host.name == 'h2'
                   else 'http://10.0.0.2:8080/health') for host in network.hosts]
     final = component()

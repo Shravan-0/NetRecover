@@ -203,25 +203,69 @@ def classify_evidence(evidence):
             f"{(controllers or {}).get(FAULT_SWITCH, switch_controller)!r} "
             f"while the protocol is still {EXPECTED_PROTOCOL}."
         )
-    elif s4_controller_bad and not protocol_observed and not other_wrong:
-        # Controller-only evidence on s4 is ambiguous with switch config.
-        results.append(_result(
-            "unclassified",
-            FAULT_SWITCH,
-            (
-                "s4 controller target is not the expected Ryu address, but the "
-                "OpenFlow protocol was not observed, so switch configuration "
-                "cannot be distinguished from controller disconnection."
-            ),
-            {"switch_controller": switch_controller, "controllers": controllers},
-        ))
-
     actual_down = any(evidence.get(key) is False for key in (
         "controller_process_running", "controller_port_listening", "controller_port_owned"))
     connection_evidence = evidence.get("controller_connections", {})
     disconnected = [name for name, connected in connection_evidence.items()
                     if connected is False and not (name == FAULT_SWITCH and protocol_bad)]
-    actual_disconnect = actual_down or bool(disconnected)
+    # A single s4 disconnect with a healthy Ryu process/listener and
+    # the other switches connected is local to s4, not controller-wide.
+    # A wrong s4 controller target is a switch configuration fault when
+    # the rest of the control plane is demonstrably healthy.
+    other_switches_connected = (
+        isinstance(connection_evidence, dict)
+        and all(connection_evidence.get(name) is True
+                for name in ("s1", "s2", "s3", "s5"))
+    )
+    controller_runtime_healthy = (
+        evidence.get("controller_process_running") is True
+        and evidence.get("controller_port_listening") is True
+        and evidence.get("controller_port_owned") is True
+    )
+    isolated_s4_disconnect = (
+        disconnected == [FAULT_SWITCH]
+        and not actual_down
+        and other_switches_connected
+        and controller_runtime_healthy
+    )
+
+    if s4_controller_bad and not protocol_observed and not other_wrong:
+        # Keep genuinely incomplete evidence unclassified. A proven isolated
+        # s4 disconnect is handled as switch configuration below; controller
+        # runtime failures or wider disconnects are handled as controller faults.
+        if not isolated_s4_disconnect and not actual_down and not (
+            disconnected and not isolated_s4_disconnect
+        ):
+            results.append(_result(
+                "unclassified",
+                FAULT_SWITCH,
+                (
+                    "s4 controller target is unexpected, but available "
+                    "controller and connection evidence is insufficient "
+                    "to distinguish switch configuration from controller failure."
+                ),
+                {"switch_controller": switch_controller,
+                 "controllers": controllers,
+                 "controller_connections": connection_evidence},
+            ))
+
+    if s4_controller_bad and isolated_s4_disconnect and not protocol_bad:
+        results.append(_result(
+            "switch_config_failure",
+            FAULT_SWITCH,
+            "s4 uses an unexpected controller target while Ryu and the "
+            "other four switch connections are healthy.",
+            {
+                "switch_controller": (controllers or {}).get(FAULT_SWITCH, switch_controller),
+                "controller_connections": connection_evidence,
+                "controller_runtime_healthy": True,
+            },
+            confidence=UNIQUE_MATCH_CONFIDENCE,
+        ))
+
+    actual_disconnect = actual_down or (
+        bool(disconnected) and not isolated_s4_disconnect
+    )
     if actual_disconnect:
         controller_disconnect = True
         target = "s1,s2,s3,s4,s5"
