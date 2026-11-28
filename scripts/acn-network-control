@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT="/home/huseni/Downloads/ACN/faultrecovery"
+PROJECT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TOPOLOGY="$PROJECT/topo_large.py"
 PIDFILE="/run/acn-network-control.pid"
 LOG_DIR="/var/log/acn-faultrecovery"

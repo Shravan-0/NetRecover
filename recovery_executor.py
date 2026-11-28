@@ -4,6 +4,7 @@
 import json
 import fcntl
 import os
+import secrets
 import threading
 import urllib.error
 import urllib.request
@@ -74,6 +75,42 @@ NETWORK_ACTIONS = {
         "kind": "controller",
     },
 }
+
+
+def ensure_token():
+    """Return the shared recovery token, provisioning it atomically if absent.
+
+    The topology API and this executor read the same file. A missing token used
+    to make every automatic recovery fail with "Recovery token unavailable";
+    create a private one on first use instead.
+    """
+    try:
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if token:
+            return token
+    except OSError:
+        pass
+
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    candidate = secrets.token_hex(32)
+    try:
+        descriptor = os.open(
+            str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        )
+    except FileExistsError:
+        # Another executor won the race; use its token.
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if not token:
+            raise RuntimeError("Recovery token file is empty")
+        return token
+    try:
+        os.fchmod(descriptor, 0o600)
+        payload = (candidate + "\n").encode("utf-8")
+        if os.write(descriptor, payload) != len(payload):
+            raise OSError("Could not write the complete recovery token")
+    finally:
+        os.close(descriptor)
+    return candidate
 
 
 def utc_now():
@@ -179,9 +216,7 @@ def execute_network_recovery(action, incident_id=None):
             raise RuntimeError("Automatic recovery is disabled")
         if not incident_id:
             raise RuntimeError("Durable incident claim required")
-        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
-        if not token:
-            raise RuntimeError("Recovery token unavailable")
+        token = ensure_token()
         code, result = request_json(
             MININET_API + endpoint, method="POST",
             payload={"incident_id": incident_id},

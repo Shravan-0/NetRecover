@@ -128,7 +128,21 @@ class ControllerManager:
                     except OSError:
                         pass
                 row = dict(pid=pid, uid=proc.stat().st_uid, identity=owner_identity(pid), sockets=sorted(sockets))
-                if args == self.argv and row['uid'] == self.uid:
+                # Accept relative launches such as `.venv-ryu39/bin/ryu-manager`
+                # (the documented quickstart) by resolving argv[0:2] against
+                # the controller's own working directory before comparison.
+                canonical = list(args)
+                try:
+                    cwd = os.readlink(str(proc / 'cwd'))
+                    for index in range(min(2, len(canonical))):
+                        if not os.path.isabs(canonical[index]):
+                            canonical[index] = os.path.realpath(
+                                os.path.join(cwd, canonical[index]))
+                        else:
+                            canonical[index] = os.path.realpath(canonical[index])
+                except OSError:
+                    pass
+                if canonical == self.argv and row['uid'] == self.uid:
                     expected.append(row)
                 else:
                     unknown.append(dict(pid=pid, uid=row['uid']))

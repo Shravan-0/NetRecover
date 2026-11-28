@@ -37,6 +37,29 @@ from link_state import read_ports, edge_state, set_link_fault
 from recovery_verification import connectivity
 
 LINK_PORT_BACKUPS = {}
+PATH_PORT_BACKUPS = {}
+SERVICE_CONFIG = Path("/tmp/service.conf")
+
+
+def ensure_service_config():
+    """Ensure the health-service config exists and is writable by the dashboard user.
+
+    The topology runs as root (via the restricted helper). If it leaves this
+    file root-owned, the unprivileged dashboard cannot inject a config fault.
+    """
+    try:
+        if not SERVICE_CONFIG.exists():
+            fd = os.open(str(SERVICE_CONFIG),
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            try:
+                os.write(fd, b"mode=ok\n")
+            finally:
+                os.close(fd)
+        owner = Path(__file__).resolve().parent.stat()
+        os.chmod(SERVICE_CONFIG, 0o644)
+        os.chown(SERVICE_CONFIG, owner.st_uid, owner.st_gid)
+    except OSError as exc:
+        info(f"*** Warning: could not prepare service configuration: {exc}\n")
 from runtime_recovery import (ControllerManager, controller_health, recover_controller,
                               recover_service, service_health)
 
@@ -513,15 +536,25 @@ def apply_controller_fault(action):
 
 def apply_path_fault(action):
     global path_is_down
-    state = "down" if action == "enable" else "up"
-    # Fail the primary s3-s5 segment while leaving the s2-s4-s5 alternate route.
+    # Detach the primary s3-s5 OVS edge exactly like the s2-s3 link fault.
+    # ip link down is not sufficient here: Open vSwitch re-enables veth ports,
+    # so the previous configLinkStatus() injection was never observable.
+    injected = {}
+    errors = []
     for a, b in PATH_LINKS:
-        network.configLinkStatus(a, b, state)
+        try:
+            injected[f"{a}-{b}"] = set_link_fault(
+                network, action, Path(__file__).resolve().parent, PATH_PORT_BACKUPS, a, b)
+        except Exception as exc:
+            errors.append(f"{a}-{b}: {exc}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
     path_is_down = action == "enable"
     return {
         "id": "path",
         "state": "fault" if path_is_down else "ok",
         "links": [f"{a}-{b}" for a, b in PATH_LINKS],
+        "physical_verification": injected,
     }
 
 
@@ -972,6 +1005,7 @@ def main():
 
         network.build()
         network.start()
+        ensure_service_config()
         for sw in ALL_SWITCHES:
             switch_cmd(f"ovs-vsctl set bridge {sw} protocols=OpenFlow13")
             switch_cmd(f"ovs-vsctl set-controller {sw} {EXPECTED_CONTROLLER}")

@@ -1172,7 +1172,11 @@ def main_power():
         return jsonify(ok=False, error='Explicit enabled boolean and expected_revision integer required'), 400
     if payload['enabled']:
         state = power_status()
-        if not state['valid'] or not state['detector_acknowledged']:
+        # A fresh checkout has no gate file yet. Bootstrap it only when the file
+        # is genuinely absent; a corrupt/damaged gate still fails closed.
+        if not state['valid'] and POWER_FILE.exists():
+            return jsonify(ok=False, error='Recovery power state is invalid; repair logs/recovery_power.json before enabling'), 409
+        if not state['detector_acknowledged']:
             return jsonify(ok=False, error='Start/reload the updated detector and wait for its fresh power acknowledgement first'), 409
         api, code = proxy_mininet('/health', timeout=2)
         required = {'shared_power_v1', 'classified_recovery_v3', 'independent_health_v1'}

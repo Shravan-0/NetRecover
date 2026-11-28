@@ -90,15 +90,15 @@ def validate_plain_port(row):
         raise RuntimeError('Custom port configuration detected; refusing to detach without a dedicated restore plan')
 
 
-def set_link_fault(network, action, base, saved, run=run_command, read=None,
-                   sleep=time.sleep, clock=time.monotonic):
+def set_link_fault(network, action, base, saved, left='s2', right='s3', run=run_command,
+                   read=None, sleep=time.sleep, clock=time.monotonic):
     if action not in ('enable', 'disable'):
         raise ValueError('Action must be enable or disable')
     if read is None:
         read = lambda: read_ports(run)
-    endpoints = edge_interfaces(network, 's2', 's3')
+    endpoints = edge_interfaces(network, left, right)
     for intf in endpoints:
-        if not re.fullmatch(r's[23]-eth[0-9]+', intf.name):
+        if not re.fullmatch(r's[1-5]-eth[0-9]+', intf.name):
             raise RuntimeError('Unexpected link interface name')
     before = read()
     if action == 'enable':
@@ -112,7 +112,8 @@ def set_link_fault(network, action, base, saved, run=run_command, read=None,
                 raise RuntimeError('Link is not initially attached/usable; no new injection performed')
             validate_plain_port(row)
             plan.append(dict(interface=intf.name, bridge=intf.node.name, ofport=row['ofport'], original=row))
-        backup = Path(base) / 'logs' / ('link_fault_ports_' + uuid.uuid4().hex + '.json')
+        backup = Path(base) / 'logs' / (
+            'link_fault_ports_%s-%s_%s.json' % (left, right, uuid.uuid4().hex))
         atomic_json(backup, {'method': 'ovs_datapath_port_detach', 'ports': plan})
         saved.update({p['interface']: p for p in plan})
         removed = []
@@ -150,10 +151,10 @@ def set_link_fault(network, action, base, saved, run=run_command, read=None,
         run(['ip', 'link', 'set', 'dev', intf.name, 'up'])
     deadline = clock() + 5
     after = read()
-    while edge_state(network, 's2', 's3', after) != 'up' and clock() < deadline:
+    while edge_state(network, left, right, after) != 'up' and clock() < deadline:
         sleep(.1)
         after = read()
-    if edge_state(network, 's2', 's3', after) != 'up':
+    if edge_state(network, left, right, after) != 'up':
         raise RuntimeError('Restoration applied but actual OVS/kernel availability did not verify')
     return dict(ok=True, state='up', method='ovs_datapath_port_restore',
                 actual_ports={intf.name: after[intf.name] for intf in endpoints})

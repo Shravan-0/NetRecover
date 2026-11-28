@@ -21,7 +21,19 @@ def restore_config(config=Path('/tmp/service.conf')):
             stream.write('mode=ok\n')
             stream.flush()
             os.fsync(stream.fileno())
+        # Keep the dashboard (project owner) able to inject config faults even
+        # though this repair runs as root inside the topology process.
+        try:
+            owner = config.stat()
+            uid, gid = owner.st_uid, owner.st_gid
+        except OSError:
+            owner = Path(__file__).resolve().parent.stat()
+            uid, gid = owner.st_uid, owner.st_gid
         os.chmod(temporary, 0o644)
+        try:
+            os.chown(temporary, uid, gid)
+        except OSError:
+            pass
         os.replace(temporary, config)
     finally:
         if os.path.exists(temporary):
@@ -32,7 +44,7 @@ def restore_config(config=Path('/tmp/service.conf')):
 def recover_classified(action, network, switch_apply, path_apply, process_start,
                        switch_read, edges, workers, controller_health, service_health,
                        config=Path('/tmp/service.conf'), ping=ping_pair, probe=http_probe,
-                       timeout=30, clock=time.monotonic, sleep=time.sleep):
+                       timeout=90, clock=time.monotonic, sleep=time.sleep):
     before = {}
     if action == 'restore_service_config':
         before['config'] = config.read_text().strip() if config.exists() else None
