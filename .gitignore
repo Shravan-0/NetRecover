@@ -1,21 +1,41 @@
-.venv/
-.venv*/
-__pycache__/
-*.py[cod]
-.env
-recovery.token
-
-# Exclude Python environments and cache
+# Python environments
 venv/
 .venv/
+.venv*/
 .venv39/
 .ryu39/
 .dashboard-venv/
+
+# Python cache and testing
 __pycache__/
 *.py[cod]
-.env
+.pytest_cache/
+.coverage
+htmlcov/
 
-# Exclude runtime logs and generated files
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+recovery.token
+*.token
+secrets/
+credentials/
+
+# Runtime data and generated files
 logs/
 reports/
+backups/
 *.log
+*.sqlite
+*.sqlite3
+*.db
+
+# Local-only operational test
+test_recovery.py
+
+# Temporary files
+*.tmp
+*.bak
+*.backup
+.DS_Store
